@@ -1,0 +1,36 @@
+\begin{table}[t]
+\caption{Overall results on held-out tests.}
+\label{tab:overall}
+\centering\footnotesize
+\begin{tabular}{lcccccc}
+\hline
+Configuration & Runs & Pass rate (\%) [95\% CI] & Own tests (\%) & Heal rounds & Tokens & Time (s) \\
+\hline
+B1: single prompt & 24 & 37.5 [21.2, 57.3] & 16.7 & 0.00 & 865 & 33 \\
+Full framework & 24 & 41.7 [24.5, 61.2] & 12.5 & 2.71 & 15149 & 160 \\
+Framework + traceability & 24 & 37.5 [21.2, 57.3] & 25.0 & 2.33 & 14573 & 169 \\
+w/o self-healing & 24 & 33.3 [18.0, 53.3] & 8.3 & 0.00 & 4074 & 94 \\
+w/o Reviewer & 24 & 33.3 [18.0, 53.3] & 25.0 & 2.38 & 13223 & 158 \\
+\hline
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\caption{Held-out test passes per task (passed/runs).}
+\label{tab:pertask}
+\centering\footnotesize
+\begin{tabular}{lccccc}
+\hline
+Task & B1: single prompt & Full framework & Framework + traceability & w/o self-healing & w/o Reviewer \\
+\hline
+t01\_stack & 3/3 & 2/3 & 3/3 & 3/3 & 3/3 \\
+t02\_wordfreq & 3/3 & 3/3 & 2/3 & 2/3 & 2/3 \\
+t03\_roman & 0/3 & 2/3 & 0/3 & 0/3 & 0/3 \\
+t04\_bank & 0/3 & 0/3 & 0/3 & 0/3 & 0/3 \\
+t05\_csvline & 0/3 & 0/3 & 0/3 & 0/3 & 0/3 \\
+t06\_intervals & 0/3 & 0/3 & 0/3 & 0/3 & 0/3 \\
+t07\_lru & 3/3 & 3/3 & 3/3 & 3/3 & 3/3 \\
+t08\_calc & 0/3 & 0/3 & 1/3 & 0/3 & 0/3 \\
+\hline
+\end{tabular}
+\end{table}

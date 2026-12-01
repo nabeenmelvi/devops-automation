@@ -1,0 +1,6 @@
+# Core framework uses only the Python standard library.
+# pytest is needed because the Tester agent runs the generated tests with it.
+pytest>=7.0
+# Phase D (DevOps stage): static security scan + GitHub Actions YAML validation.
+bandit>=1.7
+pyyaml>=6.0

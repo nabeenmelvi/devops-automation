@@ -1,0 +1,47 @@
+\begin{table}[t]
+\caption{Overall results on held-out tests.}
+\label{tab:overall}
+\centering\footnotesize
+\begin{tabular}{lcccccc}
+\hline
+Configuration & Runs & Pass rate (\%) [95\% CI] & Own tests (\%) & Heal rounds & Tokens & Time (s) \\
+\hline
+B1: single prompt + DevOps & 24 & 33.3 [18.0, 53.3] & 25.0 & 0.00 & 1452 & 58 \\
+Framework + DevOps & 24 & 37.5 [21.2, 57.3] & 25.0 & 2.38 & 16609 & 252 \\
+\hline
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\caption{Held-out test passes per task (passed/runs).}
+\label{tab:pertask}
+\centering\footnotesize
+\begin{tabular}{lcc}
+\hline
+Task & B1: single prompt + DevOps & Framework + DevOps \\
+\hline
+t01\_stack & 3/3 & 3/3 \\
+t02\_wordfreq & 2/3 & 3/3 \\
+t03\_roman & 0/3 & 0/3 \\
+t04\_bank & 0/3 & 0/3 \\
+t05\_csvline & 0/3 & 0/3 \\
+t06\_intervals & 0/3 & 0/3 \\
+t07\_lru & 3/3 & 3/3 \\
+t08\_calc & 0/3 & 0/3 \\
+\hline
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\caption{DevOps artifact validity and Bandit security findings.}
+\label{tab:devops}
+\centering\footnotesize
+\begin{tabular}{lccccc}
+\hline
+Configuration & Runs & DevOps (\%) & Dockerfile (\%) & Workflow (\%) & Findings (before $\rightarrow$ after) \\
+\hline
+B1: single prompt + DevOps & 24 & 87.5 & 87.5 & 91.7 & 0 $\rightarrow$ 0 \\
+Framework + DevOps & 24 & 100.0 & 100.0 & 100.0 & 0 $\rightarrow$ 0 \\
+\hline
+\end{tabular}
+\end{table}
