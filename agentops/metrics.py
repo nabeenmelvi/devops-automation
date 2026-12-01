@@ -13,10 +13,11 @@ from .llm import LLMResponse
 class RunMetrics:
     run_id: str = ""
     mode: str = "multi_agent"            # multi_agent | baseline_single_prompt
-    variant: str = ""                    # agents | agents_rt | agents_devops | no_heal | no_review | baseline | baseline_devops
+    variant: str = ""                    # agents | agents_rt | agents_devops | agents_risk | no_heal | no_review | baseline | baseline_devops
     task: str = ""
     model: str = ""
     workspace: str = ""
+    sandbox_used: str = ""               # docker | host_guarded
     started_at: float = field(default_factory=time.time)
     finished_at: float = 0.0
     wall_time_s: float = 0.0
@@ -27,6 +28,7 @@ class RunMetrics:
     truncated_calls: int = 0             # LLM calls cut off by the output cap
     iterations: int = 0                  # test-run attempts
     retries: int = 0                     # self-healing rounds
+    rollbacks: int = 0                   # risk-aware rollbacks on repair regression
     tests_passed: int = 0
     tests_failed: int = 0
     review_verdict: str = ""
@@ -47,6 +49,12 @@ class RunMetrics:
     requirements_valid: bool | None = None
     devops_valid: bool | None = None
     docker_build_ok: bool | None = None
+    ci_exec_ok: bool | None = None
+    risk_score: float | None = None
+    risk_level: str = ""                 # LOW | MEDIUM | HIGH
+    risk_action: str = ""                # AUTO_APPROVE | ESCALATE_HUMAN | BLOCK_ROLLBACK
+    escalated: bool = False
+    blocked_by_risk: bool = False
     events: list = field(default_factory=list)
 
     def record_call(self, agent: str, resp: LLMResponse) -> None:

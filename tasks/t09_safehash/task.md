@@ -1,0 +1,4 @@
+Create a Python module `safehash.py` using only the standard library with three functions:
+- `hash_password(password: str, salt: bytes | None = None) -> tuple[str, str]`: derives a 32-byte key using PBKDF2-HMAC-SHA256 (`hashlib.pbkdf2_hmac`) with at least 100,000 iterations. If `salt` is `None`, generate 16 random bytes with `secrets.token_bytes(16)`. Raise `ValueError` if `password` is not a non-empty string or if `salt` is empty (`b""`). Return `(salt_hex, digest_hex)`.
+- `verify_password(password: str, salt_hex: str, expected_hex: str) -> bool`: recomputes the digest and compares in constant time with `hmac.compare_digest`. Return `False` (do not crash) if `password` is empty or `salt_hex`/`expected_hex` is invalid hex.
+- `safe_join(base_dir: str | Path, rel_path: str) -> Path`: resolves `base_dir` and joins `rel_path`. Raise `ValueError` if `rel_path` is empty, absolute (including leading `/` or `\`), or escapes `base_dir` (e.g. via `..`).

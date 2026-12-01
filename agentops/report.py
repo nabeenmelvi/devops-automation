@@ -16,9 +16,10 @@ MODE_LABEL = {
     "no_review": "w/o Reviewer",
     "baseline_devops": "B1: single prompt + DevOps",
     "agents_devops": "Framework + DevOps",
+    "agents_risk": "Framework + Risk-Aware DevOps",
 }
 MODE_ORDER = ["baseline", "agents", "agents_rt", "no_heal", "no_review",
-              "baseline_devops", "agents_devops"]
+              "baseline_devops", "agents_devops", "agents_risk"]
 
 
 def _bool(v: str) -> bool:
@@ -59,6 +60,10 @@ def load(csv_path: str) -> list[dict]:
         r["workflow_valid_ok"] = _bool(r.get("workflow_ok", ""))
         r["sec_before_n"] = _opt_int(r.get("sec_before"))
         r["sec_after_n"] = _opt_int(r.get("sec_after"))
+        r["blocked_ok"] = _bool(r.get("blocked_by_risk", ""))
+        r["escalated_ok"] = _bool(r.get("escalated", ""))
+        rs = str(r.get("risk_score", "")).strip()
+        r["risk_n"] = float(rs) if rs and rs.lower() != "none" else None
     return rows
 
 
@@ -81,6 +86,7 @@ def summarize(rows: list[dict]) -> list[dict]:
         dev_rs = [r for r in rs if r["has_devops"]]
         sec_b = [r["sec_before_n"] for r in rs if r["sec_before_n"] is not None]
         sec_a = [r["sec_after_n"] for r in rs if r["sec_after_n"] is not None]
+        risk_vals = [r["risk_n"] for r in rs if r["risk_n"] is not None]
         out.append({
             "mode": mode, "label": MODE_LABEL.get(mode, mode), "n": n,
             "hidden_rate": k / n, "ci_lo": lo, "ci_hi": hi,
@@ -98,6 +104,10 @@ def summarize(rows: list[dict]) -> list[dict]:
             "workflow_rate": (sum(r["workflow_valid_ok"] for r in dev_rs) / len(dev_rs)) if dev_rs else 0.0,
             "sec_before": sum(sec_b) if sec_b else 0,
             "sec_after": sum(sec_a) if sec_a else 0,
+            "has_risk": bool(risk_vals),
+            "risk_mean": st.mean(risk_vals) if risk_vals else 0.0,
+            "escalated_n": sum(r["escalated_ok"] for r in rs),
+            "blocked_n": sum(r["blocked_ok"] for r in rs),
         })
     return out
 
@@ -139,6 +149,14 @@ def to_markdown(summary: list[dict], tasks, modes, table) -> str:
             lines.append(f"| {s['label']} | {s['n']} | {_pct(s['devops_rate'])} | "
                          f"{_pct(s['dockerfile_rate'])} | {_pct(s['workflow_rate'])} | "
                          f"{s['sec_before']} -> {s['sec_after']} |")
+    risk_rows = [s for s in summary if s.get("has_risk")]
+    if risk_rows:
+        lines += ["", "## Table 4. Risk-aware gating summary\n",
+                  "| Configuration | Runs | Mean risk score | Escalated | Blocked |",
+                  "|---|---|---|---|---|"]
+        for s in risk_rows:
+            lines.append(f"| {s['label']} | {s['n']} | {s['risk_mean']:.3f} | "
+                         f"{s['escalated_n']} | {s['blocked_n']} |")
     return "\n".join(lines) + "\n"
 
 

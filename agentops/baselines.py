@@ -36,9 +36,9 @@ def run_baseline(cfg: Config, task: str, llm: LLMClient | None = None,
                  hidden_test: Path | None = None) -> RunMetrics:
     llm = llm or OllamaClient(cfg.model, cfg.host, cfg.request_timeout, cfg.num_ctx,
                                        cfg.max_output_tokens)
-    ws = Workspace.create(cfg.workspace_root, cfg.command_timeout)
+    ws = Workspace.create(cfg.workspace_root, cfg.command_timeout, sandbox=cfg.sandbox)
     m = RunMetrics(run_id=ws.root.name, mode="baseline_single_prompt", variant="baseline", task=task,
-                   model=cfg.model, workspace=str(ws.root))
+                   model=cfg.model, workspace=str(ws.root), sandbox_used=ws.sandbox_used)
     try:
         files = SinglePromptAgent(llm, m, cfg.temperature).ask_files(f"TASK:\n{task}\n\n{FILE_FORMAT}")
         written, blocked = ws.write_files(files)
@@ -64,9 +64,9 @@ def run_baseline_devops(cfg: Config, task: str, llm: LLMClient | None = None,
     with no validation or security repair loop."""
     llm = llm or OllamaClient(cfg.model, cfg.host, cfg.request_timeout, cfg.num_ctx,
                                        cfg.max_output_tokens)
-    ws = Workspace.create(cfg.workspace_root, cfg.command_timeout)
+    ws = Workspace.create(cfg.workspace_root, cfg.command_timeout, sandbox=cfg.sandbox)
     m = RunMetrics(run_id=ws.root.name, mode="baseline_devops", variant="baseline_devops", task=task,
-                   model=cfg.model, workspace=str(ws.root))
+                   model=cfg.model, workspace=str(ws.root), sandbox_used=ws.sandbox_used)
     try:
         files = SinglePromptDevOpsAgent(llm, m, cfg.temperature).ask_files(
             f"TASK:\n{task}\n\n{FILE_FORMAT}"
@@ -85,14 +85,15 @@ def run_baseline_devops(cfg: Config, task: str, llm: LLMClient | None = None,
             m.sec_findings_after = scan.n_findings
             m.event("security_scan", round=0, total=scan.total_findings, med_high=scan.n_findings)
 
-        check = validate_devops(ws, check_docker=cfg.docker_build)
+        check = validate_devops(ws, check_docker=cfg.docker_build, run_ci=True)
         m.dockerfile_valid = check.dockerfile_ok
         m.workflow_valid = check.workflow_ok
         m.requirements_valid = check.requirements_ok
         m.devops_valid = check.valid
         m.docker_build_ok = check.docker_build_ok
+        m.ci_exec_ok = check.ci_exec_ok
         m.event("devops_validate", attempt=1, valid=check.valid, errors=check.errors,
-                docker_build_ok=check.docker_build_ok)
+                docker_build_ok=check.docker_build_ok, ci_exec_ok=check.ci_exec_ok)
 
         if hidden_test is not None:
             m.hidden_pass = run_hidden_tests(ws, hidden_test)

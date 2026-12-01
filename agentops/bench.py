@@ -8,7 +8,8 @@ Modes
   no_heal         : ablation - self-healing disabled (max_retries = 0)
   no_review       : ablation - Reviewer agent removed
   baseline_devops : B1 + single-shot Dockerfile/CI workflow (no validation/repair)
-  agents_devops   : full framework + Security (Bandit) + CI/CD generation & validation
+  agents_devops   : full framework + Security (Bandit) + CI/CD generation & validation (gated)
+  agents_risk     : risk-aware adaptive orchestration + verified DevOps + regression rollback
 """
 from __future__ import annotations
 
@@ -22,12 +23,14 @@ from .llm import OllamaClient
 from .orchestrator import Orchestrator
 
 MODES = ["baseline", "agents", "agents_rt", "no_heal", "no_review",
-         "baseline_devops", "agents_devops"]
+         "baseline_devops", "agents_devops", "agents_risk"]
 FIELDS = ["task_id", "mode", "run", "model", "success", "hidden_pass", "iterations", "retries",
           "prompt_tokens", "completion_tokens", "llm_latency_s", "wall_time_s", "machine_time_s",
           "git_ok", "error"]
 DEVOPS_FIELDS = ["sec_before", "sec_after", "sec_retries", "dockerfile_ok", "workflow_ok",
-                 "requirements_ok", "devops_ok", "docker_build_ok"]
+                 "requirements_ok", "devops_ok", "docker_build_ok", "ci_exec_ok",
+                 "risk_score", "risk_level", "escalated", "blocked_by_risk", "rollbacks",
+                 "sandbox_used"]
 
 
 def _done(path: Path) -> set[tuple[str, str, int]]:
@@ -62,7 +65,7 @@ def _csv_fields(out: Path, modes: list[str]) -> list[str]:
             reader = csv.DictReader(fh)
             if reader.fieldnames:
                 return list(reader.fieldnames)
-    if any(m in ("baseline_devops", "agents_devops") for m in modes):
+    if any(m in ("baseline_devops", "agents_devops", "agents_risk") for m in modes):
         return FIELDS + DEVOPS_FIELDS
     return FIELDS
 
@@ -107,7 +110,8 @@ def run_bench(cfg: Config, tasks_dir: str, runs: int, modes: list[str], out_csv:
                             max_retries=0 if mode == "no_heal" else cfg.max_retries,
                             use_reviewer=(mode != "no_review"),
                             requirement_trace=(mode == "agents_rt"),
-                            devops=(mode == "agents_devops"),
+                            devops=(mode in ("agents_devops", "agents_risk")),
+                            risk_aware=(mode == "agents_risk"),
                         )
                         m = Orchestrator(mcfg, llm, approval_fn=lambda s: True, verbose=False).run(task, hidden)
                     row = {
@@ -121,10 +125,15 @@ def run_bench(cfg: Config, tasks_dir: str, runs: int, modes: list[str], out_csv:
                         "sec_retries": m.sec_retries, "dockerfile_ok": m.dockerfile_valid,
                         "workflow_ok": m.workflow_valid, "requirements_ok": m.requirements_valid,
                         "devops_ok": m.devops_valid, "docker_build_ok": m.docker_build_ok,
+                        "ci_exec_ok": m.ci_exec_ok,
+                        "risk_score": m.risk_score, "risk_level": m.risk_level,
+                        "escalated": m.escalated, "blocked_by_risk": m.blocked_by_risk,
+                        "rollbacks": m.rollbacks, "sandbox_used": m.sandbox_used,
                     }
                     writer.writerow(row)
                     fh.flush()
                     extra = (f" devops_ok={m.devops_valid} sec={m.sec_findings_before}->{m.sec_findings_after}"
                              if m.devops_valid is not None else "")
+                    rinfo = f" risk={m.risk_level}({m.risk_score})" if m.risk_level else ""
                     print(f"hidden_pass={m.hidden_pass} own_tests_ok={m.success} retries={m.retries}"
-                          f"{extra} time={m.machine_time_s}s", flush=True)
+                          f"{extra}{rinfo} time={m.machine_time_s}s", flush=True)

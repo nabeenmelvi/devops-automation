@@ -36,6 +36,7 @@ python -m agentops check                             # verifies Ollama + model +
 python -m agentops run "Create calc.py with add, subtract, multiply, divide (divide by zero raises ValueError)"
 python -m agentops run --task-file tasks/t01_stack/task.md --hidden-test tasks/t01_stack/hidden_test.py --auto-approve
 python -m agentops run --task-file tasks/t01_stack/task.md --hidden-test tasks/t01_stack/hidden_test.py --devops --auto-approve
+python -m agentops run --task-file tasks/t09_safehash/task.md --hidden-test tasks/t09_safehash/hidden_test.py --devops --risk-aware
 python -m agentops baseline --task-file tasks/t01_stack/task.md --hidden-test tasks/t01_stack/hidden_test.py
 python -m agentops bench --runs 3 --modes baseline agents --model qwen2.5-coder:7b   # -> results.csv
 ```
@@ -47,6 +48,7 @@ Output: generated project in `workspaces/<run>/` (a git repo, one commit per age
 python -m agentops bench --runs 3 --modes baseline agents agents_rt                # main comparison
 python -m agentops bench --runs 3 --modes no_heal no_review                         # ablations
 python -m agentops bench --runs 3 --modes baseline_devops agents_devops --out results_devops.csv
+python -m agentops bench --runs 3 --modes agents_risk --out results_risk.csv       # risk-aware DevOps
 python -m agentops bench --runs 3 --modes baseline agents agents_rt --model qwen2.5-coder:3b --out results_3b.csv
 python -m agentops report --csv results.csv --out-dir report                        # -> tables.md, tables.tex, pass_rate.png
 python -m agentops diagnose --model qwen2.5-coder:7b --out report/diagnosis_7b.md   # per-test failure analysis
@@ -56,18 +58,19 @@ python -m agentops diagnose --model qwen2.5-coder:7b --out report/diagnosis_7b.m
 ## 3. Layout
 | Path | Purpose |
 |---|---|
-| `agentops/orchestrator.py` | pipeline + self-healing loop + human gate + DevOps stage |
-| `agentops/agents/` | planner, coder, tester, reviewer, triage, security (Bandit), cicd |
-| `agentops/devops.py` | deterministic validators for `Dockerfile`, `.github/workflows/ci.yml`, `requirements.txt`, optional `docker build` |
+| `agentops/orchestrator.py` | pipeline + self-healing loop + risk gate + verified DevOps stage |
+| `agentops/risk.py` | quantitative risk score `R ∈ [0,1]`, adaptive gating (`LOW`/`MEDIUM`/`HIGH`), regression rollback |
+| `agentops/agents/` | planner, coder, tester, reviewer (fail-closed), triage, security (Bandit), cicd |
+| `agentops/devops.py` | deterministic validators, local CI execution (`pytest`), optional `docker build` & `docker run` |
 | `agentops/traceability.py` | requirement-traceable mode (`agents_rt`: `R1..Rn` tracking across Planner, Tester, Reviewer) |
-| `agentops/tools.py` | guarded workspace: path/file-type allow-list, per-agent write scopes, command allow-list + timeout, git |
+| `agentops/tools.py` | guarded workspace: path/file-type allow-list, write scopes, `--sandbox {auto,host,docker}` isolation, git rollback |
 | `agentops/llm.py` | Ollama client with output-token cap & truncation flag (+ `MockLLM` for tests) |
-| `agentops/metrics.py` | tokens, latency, retries, iterations, DevOps/security metrics, events per run |
+| `agentops/metrics.py` | tokens, latency, retries, rollbacks, risk score/level, DevOps/security metrics, events per run |
 | `agentops/baselines.py` | B1 single-prompt baselines (`baseline`, `baseline_devops`) |
-| `agentops/bench.py` | task x mode x repetition -> CSV (resumable; 7 modes) |
+| `agentops/bench.py` | task x mode x repetition -> CSV (resumable; 8 modes including `agents_risk`) |
 | `agentops/diagnose.py` | offline failure diagnosis on saved workspaces (test-level scores + failure causes) |
-| `agentops/report.py` | CSV -> Markdown/LaTeX tables (with 95% Wilson CIs & DevOps table) + chart |
-| `tasks/*/` | 8 tasks: `task.md` + `hidden_test.py` (held-out tests, each validated against a reference solution) |
+| `agentops/report.py` | CSV -> Markdown/LaTeX tables (with 95% Wilson CIs, DevOps & Risk tables) + chart |
+| `tasks/*/` | 10 tasks (`t01..t10`, including security/DevOps tasks `t09_safehash`, `t10_cmdrunner`): `task.md` + `hidden_test.py` |
 
 ## 4. Design choices worth defending in the paper
 * **Tests are written from the spec only**, so they don't just mirror bugs in the code.

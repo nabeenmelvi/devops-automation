@@ -2,8 +2,8 @@
 
     Planner -> Coder -> Tester(write) -> [ run tests -> (fail) Triage -> Coder | Tester ]
                                          [           -> (pass) Reviewer -> (changes) Coder ]
-                                         -> human approval gate -> final commit
-                                         [ -> (if devops) Security (Bandit) -> CICD + validators ]
+                                         -> risk assessment & human approval gate -> final commit
+                                         [ -> (if devops & verified) Security (Bandit) -> CICD + validators ]
 """
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from .config import Config
 from .devops import validate_devops
 from .llm import LLMClient, OllamaClient
 from .metrics import RunMetrics
+from .risk import assess_risk
 from .tools import Workspace
 from .traceability import (TRACE_PLANNER, TRACE_REVIEWER, TRACE_TESTER, covered_ids,
                            requirement_ids)
@@ -58,12 +59,13 @@ class Orchestrator:
 
     def run(self, task: str, hidden_test: Path | None = None) -> RunMetrics:
         cfg = self.cfg
-        ws = Workspace.create(cfg.workspace_root, cfg.command_timeout)
+        ws = Workspace.create(cfg.workspace_root, cfg.command_timeout, sandbox=cfg.sandbox)
         variant = ("no_review" if not cfg.use_reviewer else "no_heal" if cfg.max_retries == 0
+                   else "agents_risk" if cfg.risk_aware
                    else "agents_devops" if cfg.devops
                    else "agents_rt" if cfg.requirement_trace else "agents")
         m = RunMetrics(run_id=ws.root.name, task=task, model=cfg.model, workspace=str(ws.root),
-                       variant=variant)
+                       variant=variant, sandbox_used=ws.sandbox_used)
         try:
             self._pipeline(task, ws, m)
             if hidden_test is not None:
@@ -82,6 +84,11 @@ class Orchestrator:
             path = m.save(cfg.runs_dir)
             self._say("metrics", f"saved to {path}")
         return m
+
+    @staticmethod
+    def _head_commit(ws: Workspace) -> str:
+        res = ws.run(["git", "rev-parse", "--short", "HEAD"])
+        return res.stdout.strip() if res.returncode == 0 else ""
 
     # ------------------------------------------------------------------
     def _pipeline(self, task: str, ws: Workspace, m: RunMetrics) -> None:
@@ -107,7 +114,9 @@ class Orchestrator:
         self._say("tester", "writing tests from the spec ...")
         tests = tester.write_tests(task, plan, ws)
         m.event("tests_written", files=tests)
-        ws.git_commit("tester: add tests")
+        best_commit = ws.git_commit("tester: add tests") or self._head_commit(ws)
+        best_score: tuple[int, int] = (-1, -999999)
+        regressed = False
         if cfg.requirement_trace:
             reqs, cov = requirement_ids(plan), covered_ids(ws.test_files())
             m.event("traceability", requirements=len(reqs), covered=len(set(reqs) & set(cov)))
@@ -124,6 +133,22 @@ class Orchestrator:
                     n_passed=res.n_passed, n_failed=res.n_failed, n_errors=res.n_errors)
             self._say("tester", f"attempt {attempt}: passed={res.n_passed} "
                                 f"failed={res.n_failed} errors={res.n_errors}")
+
+            score = (res.n_passed, -(res.n_failed + res.n_errors))
+            if attempt > 1 and score < best_score:
+                regressed = True
+                if cfg.risk_aware and best_commit and ws.git_restore(best_commit):
+                    m.rollbacks += 1
+                    m.event("rollback", attempt=attempt, to_commit=best_commit,
+                            reason="test_regression")
+                    self._say("risk", f"regression detected -> rolled back to {best_commit}")
+                    restored = tester.run_tests(ws)
+                    m.tests_passed, m.tests_failed = restored.n_passed, restored.n_failed + restored.n_errors
+                    tests_ok = restored.passed
+                    break
+            elif score >= best_score:
+                best_score = score
+                best_commit = self._head_commit(ws) or best_commit
 
             if not res.passed:
                 if last_attempt:
@@ -157,8 +182,38 @@ class Orchestrator:
             ws.git_commit(f"self-heal #{m.retries}: address review")
 
         automated_ok = tests_ok and reviewer_ok
+        risk = assess_risk(m, tests_ok, reviewer_ok, regressed=regressed)
+        m.risk_score, m.risk_level, m.risk_action = risk.score, risk.level, risk.action
+        m.event("risk_assessment", phase="pre_gate", score=risk.score, level=risk.level,
+                action=risk.action, factors=risk.factors)
+
         m.success = automated_ok
-        if automated_ok:
+        if cfg.risk_aware:
+            if not automated_ok or risk.level == "HIGH":
+                m.blocked_by_risk = True
+                m.success = False
+                m.event("risk_gate", decision="BLOCKED_HIGH_RISK", score=risk.score)
+                self._say("risk", f"BLOCKED ({risk.level}, R={risk.score})")
+            elif risk.level == "LOW":
+                m.human_approved = True
+                m.final_commit = ws.git_commit("approved: low-risk autonomous")
+                m.event("risk_gate", decision="AUTO_APPROVED", score=risk.score)
+                m.success = True
+                self._say("risk", f"LOW risk (R={risk.score}) -> auto-approved")
+            else:  # MEDIUM risk -> escalate to human gate
+                m.escalated = True
+                summary = (f"Task: {task[:120]}\nRisk: {risk.level} (R={risk.score}, factors={list(risk.factors)})\n"
+                           f"Tests passed: {m.tests_passed} | self-heal rounds: {m.retries} | reviewer: {m.review_verdict}\n"
+                           f"Workspace: {ws.root}")
+                m.human_interventions += 1
+                t_gate = time.time()
+                m.human_approved = bool(self.approval_fn(summary))
+                m.human_wait_s += time.time() - t_gate
+                m.event("human_gate", approved=m.human_approved, escalated=True, score=risk.score)
+                m.success = m.human_approved
+                if m.human_approved:
+                    m.final_commit = ws.git_commit("approved: final")
+        elif automated_ok:
             summary = (f"Task: {task[:120]}\nTests passed: {m.tests_passed} | "
                        f"self-heal rounds: {m.retries} | reviewer: {m.review_verdict}\n"
                        f"Workspace: {ws.root}")
@@ -176,11 +231,18 @@ class Orchestrator:
         else:
             self._say("orchestrator", "gave up: max self-healing rounds reached")
 
-        if cfg.devops and m.human_approved is not False:
-            self._devops_stage(task, plan, ws, m, coder, tester)
+        if cfg.devops:
+            if cfg.require_verified_for_devops and not m.success:
+                m.event("devops_skipped", reason="unverified_or_rejected",
+                        automated_ok=automated_ok, human_approved=m.human_approved,
+                        blocked_by_risk=m.blocked_by_risk)
+                self._say("devops", "skipped: verification/approval gate did not pass")
+            else:
+                self._devops_stage(task, plan, ws, m, coder, tester, tests_ok, reviewer_ok, regressed)
 
     def _devops_stage(self, task: str, plan: str, ws: Workspace, m: RunMetrics,
-                      coder: CoderAgent, tester: TesterAgent) -> None:
+                      coder: CoderAgent, tester: TesterAgent,
+                      tests_ok: bool, reviewer_ok: bool, regressed: bool) -> None:
         cfg, llm, t = self.cfg, self.llm, self.cfg.temperature
         security = SecurityAgent(llm, m, t)
         cicd = CICDAgent(llm, m, t)
@@ -204,6 +266,7 @@ class Orchestrator:
             if m.sec_retries > 0:
                 res = tester.run_tests(ws)
                 m.tests_passed, m.tests_failed = res.n_passed, res.n_failed + res.n_errors
+                tests_ok = res.passed
                 m.event("test_run", attempt="post_security", passed=res.passed,
                         n_passed=res.n_passed, n_failed=res.n_failed, n_errors=res.n_errors)
         else:
@@ -215,17 +278,17 @@ class Orchestrator:
         m.event("cicd_written", files=devops_files)
         ws.git_commit("cicd: add Dockerfile, workflow, requirements")
 
-        check = validate_devops(ws, check_docker=cfg.docker_build)
+        check = validate_devops(ws, check_docker=cfg.docker_build, run_ci=True)
         m.event("devops_validate", attempt=1, valid=check.valid, errors=check.errors,
-                docker_build_ok=check.docker_build_ok)
+                docker_build_ok=check.docker_build_ok, ci_exec_ok=check.ci_exec_ok)
         self._say("devops", "artifacts valid" if check.valid
                   else f"validation failed: {'; '.join(check.errors)}")
         if not check.valid:
             cicd.fix(task, ws, "\n".join(check.errors))
             ws.git_commit("cicd: repair artifacts after validation")
-            check = validate_devops(ws, check_docker=cfg.docker_build)
+            check = validate_devops(ws, check_docker=cfg.docker_build, run_ci=True)
             m.event("devops_validate", attempt=2, valid=check.valid, errors=check.errors,
-                    docker_build_ok=check.docker_build_ok)
+                    docker_build_ok=check.docker_build_ok, ci_exec_ok=check.ci_exec_ok)
             self._say("devops", "artifacts valid after repair" if check.valid
                       else f"validation failed after repair: {'; '.join(check.errors)}")
 
@@ -234,3 +297,20 @@ class Orchestrator:
         m.requirements_valid = check.requirements_ok
         m.devops_valid = check.valid
         m.docker_build_ok = check.docker_build_ok
+        m.ci_exec_ok = check.ci_exec_ok
+
+        severities = [str(f.get("issue_severity", "")) for f in scan.findings] if scan.available else None
+        post_risk = assess_risk(
+            m, tests_ok, reviewer_ok,
+            sec_severities=severities,
+            sec_unavailable=not scan.available,
+            regressed=regressed,
+            devops_checked=True,
+        )
+        m.risk_score, m.risk_level, m.risk_action = post_risk.score, post_risk.level, post_risk.action
+        m.event("risk_assessment", phase="post_devops", score=post_risk.score,
+                level=post_risk.level, action=post_risk.action, factors=post_risk.factors)
+        if cfg.risk_aware and post_risk.level == "HIGH":
+            m.blocked_by_risk = True
+            m.success = False
+            m.event("risk_gate", decision="BLOCKED_POST_DEVOPS", score=post_risk.score)

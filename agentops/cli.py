@@ -16,8 +16,12 @@ def _config(args) -> Config:
         cfg.max_retries = args.max_retries
     if getattr(args, "num_ctx", None):
         cfg.num_ctx = args.num_ctx
+    if getattr(args, "sandbox", None):
+        cfg.sandbox = args.sandbox
     if getattr(args, "devops", False):
         cfg.devops = True
+    if getattr(args, "risk_aware", False):
+        cfg.risk_aware = True
     return cfg
 
 
@@ -31,13 +35,16 @@ def _task_text(args) -> str:
 
 def _print_summary(m) -> None:
     print("\n" + "=" * 60)
-    print(f"mode={m.mode} success={m.success} hidden_pass={m.hidden_pass}")
-    print(f"iterations={m.iterations} self-heal rounds={m.retries} "
-          f"tests passed/failed={m.tests_passed}/{m.tests_failed}")
+    print(f"mode={m.mode} variant={m.variant} success={m.success} hidden_pass={m.hidden_pass}")
+    print(f"iterations={m.iterations} self-heal rounds={m.retries} rollbacks={m.rollbacks} "
+          f"tests passed/failed={m.tests_passed}/{m.tests_failed} sandbox={m.sandbox_used}")
+    if m.risk_level:
+        print(f"risk={m.risk_level} (R={m.risk_score}, action={m.risk_action}, "
+              f"escalated={m.escalated}, blocked={m.blocked_by_risk})")
     if m.devops_valid is not None or m.sec_findings_before is not None:
         print(f"devops_valid={m.devops_valid} (dockerfile={m.dockerfile_valid}, "
               f"workflow={m.workflow_valid}, requirements={m.requirements_valid}, "
-              f"docker_build={m.docker_build_ok}) "
+              f"ci_exec={m.ci_exec_ok}, docker_build={m.docker_build_ok}) "
               f"security_findings={m.sec_findings_before}->{m.sec_findings_after} "
               f"(sec_retries={m.sec_retries})")
     print(f"LLM calls={m.calls} tokens={m.prompt_tokens}+{m.completion_tokens} "
@@ -53,6 +60,8 @@ def main(argv: list[str] | None = None) -> int:
     common.add_argument("--model", help="Ollama model tag (default qwen2.5-coder:7b)")
     common.add_argument("--max-retries", type=int, help="max self-healing rounds (default 3)")
     common.add_argument("--num-ctx", type=int, help="context window (default 8192)")
+    common.add_argument("--sandbox", choices=["auto", "host", "docker"], default="auto",
+                        help="execution isolation mode (default auto)")
 
     p = argparse.ArgumentParser(prog="agentops", description="Local multi-agent dev/DevOps framework")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -68,6 +77,8 @@ def main(argv: list[str] | None = None) -> int:
         sp.add_argument("--devops", action="store_true",
                         help="include Security scan (Bandit) + Dockerfile/CI generation")
         if name == "run":
+            sp.add_argument("--risk-aware", action="store_true",
+                            help="enable risk-aware adaptive gating and regression rollback")
             sp.add_argument("--auto-approve", action="store_true", help="skip the human approval gate")
 
     sb = sub.add_parser("bench", parents=[common], help="run all tasks in a directory")
@@ -75,7 +86,7 @@ def main(argv: list[str] | None = None) -> int:
     sb.add_argument("--runs", type=int, default=3)
     sb.add_argument("--modes", nargs="+", default=["baseline", "agents"],
                     choices=["baseline", "agents", "agents_rt", "no_heal", "no_review",
-                             "baseline_devops", "agents_devops"])
+                             "baseline_devops", "agents_devops", "agents_risk"])
     sb.add_argument("--out", default="results.csv")
     sb.add_argument("--no-resume", action="store_true", help="do not skip runs already in the CSV")
     sb.add_argument("--retry-errors", action="store_true", help="re-run runs that ended in an error/timeout")
@@ -94,13 +105,14 @@ def main(argv: list[str] | None = None) -> int:
     cfg = _config(args)
 
     if args.cmd == "check":
-        from .tools import find_git
+        from .tools import docker_available, find_git
         ok, msg = OllamaClient(cfg.model, cfg.host).check()
         print(msg)
         git = find_git()
         print(f"git found at: {git}" if git else
               "WARNING: Python cannot find git. Runs still work, but no git audit trail. "
               "Fix: set the AGENTOPS_GIT environment variable to the full path of git.exe.")
+        print(f"docker daemon: {'available' if docker_available() else 'unavailable (using host_guarded)'}")
         return 0 if ok else 1
 
     if args.cmd == "bench":

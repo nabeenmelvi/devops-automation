@@ -3,8 +3,9 @@
 Guardrails (these are worth describing in the paper's safety section):
   * path-traversal protection and a file-type allow-list
   * per-agent write scopes (e.g. the Coder may never modify tests/)
-  * command allow-list (python, git) with a timeout
-  * every change is committed to git, giving a full audit trail
+  * command allow-list (python, git, docker) with a timeout
+  * optional Docker container isolation (`sandbox='docker'` / `'auto'`) with no network & cap-drop
+  * every change is committed to git, giving a full audit trail and rollback capability
 """
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 MAX_LOG_CHARS = 3000
+DEFAULT_DOCKER_IMAGE = "agentops-sandbox:py311"
 
 
 class SecurityError(Exception):
@@ -46,6 +48,30 @@ def find_git() -> str | None:
     return None
 
 
+def docker_available(timeout: int = 4) -> bool:
+    """Return True if the Docker CLI and daemon are reachable."""
+    docker = shutil.which("docker")
+    if not docker:
+        return False
+    try:
+        p = subprocess.run([docker, "info"], capture_output=True, text=True, timeout=timeout)
+        return p.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def docker_image_exists(image: str, timeout: int = 4) -> bool:
+    docker = shutil.which("docker")
+    if not docker:
+        return False
+    try:
+        p = subprocess.run([docker, "image", "inspect", image],
+                           capture_output=True, text=True, timeout=timeout)
+        return p.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
 def _to_text(value) -> str:
     if value is None:
         return ""
@@ -70,17 +96,30 @@ class Workspace:
     COMMAND_ALLOWLIST = {"python", "git", "docker"}
     IGNORED_DIRS = {".git", "__pycache__", ".pytest_cache", "hidden_tests"}
 
-    def __init__(self, root: Path, command_timeout: int = 60):
+    def __init__(self, root: Path, command_timeout: int = 60, sandbox: str = "host",
+                 docker_image: str = DEFAULT_DOCKER_IMAGE):
         self.root = Path(root).resolve()
         self.command_timeout = command_timeout
+        self.sandbox = sandbox
+        self.docker_image = docker_image
+        self.sandbox_used = self._resolve_sandbox()
         self.git_error = ""  # last git failure message ("" = git is working)
 
+    def _resolve_sandbox(self) -> str:
+        if self.sandbox == "docker":
+            return "docker" if docker_available() else "docker_unavailable"
+        if self.sandbox == "auto":
+            if docker_available() and docker_image_exists(self.docker_image):
+                return "docker"
+        return "host_guarded"
+
     @classmethod
-    def create(cls, base: str | Path, command_timeout: int = 60) -> "Workspace":
+    def create(cls, base: str | Path, command_timeout: int = 60,
+               sandbox: str = "host", docker_image: str = DEFAULT_DOCKER_IMAGE) -> "Workspace":
         run_id = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:4]
         root = Path(base) / run_id
         root.mkdir(parents=True, exist_ok=True)
-        ws = cls(root, command_timeout)
+        ws = cls(root, command_timeout, sandbox=sandbox, docker_image=docker_image)
         ws.git_init()
         return ws
 
@@ -139,12 +178,40 @@ class Workspace:
         return {k: v for k, v in self.read_files().items() if k.startswith("tests/")}
 
     # ---- commands ----------------------------------------------------------
+    def _docker_python_argv(self, args: list[str]) -> list[str]:
+        docker = shutil.which("docker") or "docker"
+        return [
+            docker, "run", "--rm",
+            "--network=none",
+            "--cap-drop=ALL",
+            "--security-opt=no-new-privileges",
+            "--memory=512m",
+            "--cpus=1",
+            "--pids-limit=64",
+            "-e", "PYTHONDONTWRITEBYTECODE=1",
+            "-e", "PYTHONPATH=/workspace",
+            "-v", f"{self.root}:/workspace",
+            "-w", "/workspace",
+            self.docker_image,
+            *args,
+        ]
+
     def run(self, args: list[str], timeout: int | None = None) -> CommandResult:
         if not args or args[0] not in self.COMMAND_ALLOWLIST:
             raise SecurityError(f"command not allowed: {args[:1]}")
         argv = list(args)
         if argv[0] == "python":
-            argv[0] = sys.executable
+            if self.sandbox == "docker":
+                if self.sandbox_used != "docker":
+                    return CommandResult(
+                        125, "",
+                        "Docker isolation requested (sandbox='docker') but Docker daemon is unavailable",
+                    )
+                argv = self._docker_python_argv(argv)
+            elif self.sandbox_used == "docker":
+                argv = self._docker_python_argv(argv)
+            else:
+                argv[0] = sys.executable
         elif argv[0] == "git":
             git = find_git()
             if git is None:
@@ -187,6 +254,14 @@ class Workspace:
                 self.git_error = (res.stderr or res.stdout).strip()[:300]
                 return ""
         return self.run(["git", "rev-parse", "--short", "HEAD"]).stdout.strip()
+
+    def git_restore(self, commit: str) -> bool:
+        """Restore workspace tree to a prior commit while preserving git commit history."""
+        if not commit:
+            return False
+        res1 = self.run(["git", "read-tree", "--reset", "-u", commit])
+        res2 = self.run(["git", "clean", "-fd", "-e", "hidden_tests"])
+        return res1.returncode == 0 and res2.returncode == 0
 
     def git_log(self) -> list[str]:
         return self.run(["git", "log", "--pretty=%s"]).stdout.strip().splitlines()

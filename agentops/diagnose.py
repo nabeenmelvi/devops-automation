@@ -23,7 +23,7 @@ _LOCAL_RE = re.compile(r"^\s*(bad|args)\s+=\s+(.+)$", re.MULTILINE)
 _PASSED_RE = re.compile(r"(\d+) passed")
 _MODULE_RE = re.compile(r"module `(\w+)\.py`")
 VARIANT_ORDER = ["baseline", "agents", "agents_rt", "no_heal", "no_review",
-                 "baseline_devops", "agents_devops"]
+                 "baseline_devops", "agents_devops", "agents_risk"]
 
 
 def parse_pytest_failures(output: str) -> tuple[list[str], list[str]]:

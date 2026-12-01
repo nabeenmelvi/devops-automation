@@ -24,13 +24,20 @@ class ReviewerAgent(Agent):
         "Your LAST line MUST be exactly `VERDICT: APPROVE` or `VERDICT: REQUEST_CHANGES`."
     )
 
-    def review(self, task: str, plan: str, ws: Workspace) -> ReviewResult:
-        text = self.ask(
-            f"TASK:\n{task}\n\nPLAN:\n{plan}\n\nCODE TO REVIEW:\n{format_files(ws.source_files())}"
-        )
-        verdict = parse_verdict(text)
-        if verdict is None:
-            # Unparseable reviewer output: tests already pass, so approve but flag it in the metrics.
-            self.metrics.event("review_parse_failure")
-            return ReviewResult("APPROVE", text, parsed=False)
-        return ReviewResult(verdict, text, parsed=True)
+    def review(self, task: str, plan: str, ws: Workspace, max_attempts: int = 2) -> ReviewResult:
+        prompt = f"TASK:\n{task}\n\nPLAN:\n{plan}\n\nCODE TO REVIEW:\n{format_files(ws.source_files())}"
+        text = ""
+        for attempt in range(1, max_attempts + 1):
+            text = self.ask(prompt)
+            verdict = parse_verdict(text)
+            if verdict is not None:
+                return ReviewResult(verdict, text, parsed=True)
+            self.metrics.event("review_parse_failure", attempt=attempt)
+            prompt = (
+                f"{prompt}\n\nYour previous review omitted the required final line. "
+                "Reply with your review ending with EXACTLY `VERDICT: APPROVE` or "
+                "`VERDICT: REQUEST_CHANGES`."
+            )
+        # Fail-closed: an unparseable review must never silently approve unverified code.
+        return ReviewResult("REQUEST_CHANGES", text + "\n[Reviewer output unparseable: fail-closed]",
+                            parsed=False)
