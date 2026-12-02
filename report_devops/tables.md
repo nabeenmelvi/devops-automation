@@ -20,7 +20,7 @@
 
 ## Table 3. DevOps & Security results
 
-| Configuration | Runs | DevOps valid % | Dockerfile valid % | Workflow valid % | Security findings (before -> after) |
-|---|---|---|---|---|---|
-| B1: single prompt + DevOps | 24 | 87.5 | 87.5 | 91.7 | 0 -> 0 |
-| Framework + DevOps | 24 | 100.0 | 100.0 | 100.0 | 0 -> 0 |
+| Configuration | Runs | DevOps executed | DevOps valid % (of exec) | Dockerfile valid % | Workflow valid % | Security findings (before -> after) |
+|---|---|---|---|---|---|---|
+| B1: single prompt + DevOps | 24 | 24/24 | 87.5 | 87.5 | 91.7 | 0 -> 0 |
+| Framework + DevOps | 24 | 24/24 | 100.0 | 100.0 | 100.0 | 0 -> 0 |

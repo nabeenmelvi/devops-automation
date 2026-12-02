@@ -2,11 +2,12 @@
 
 ## 5.1 Experimental Setup and Evaluation Protocol
 
-To evaluate the AgentOps framework empirically without cloud-API bias or test contamination, all experiments were executed locally through Ollama across 8 Python standard-library programming tasks (`t01_stack`, `t02_wordfreq`, `t03_roman`, `t04_bank`, `t05_csvline`, `t06_intervals`, `t07_lru`, and `t08_calc`), with 3 independent runs per task and configuration (`n = 24` runs per configuration). In total, **240 primary benchmark runs** were completed with **0 runtime errors** across three experimental suites:
+To evaluate the AgentOps framework empirically without cloud-API bias or test contamination, all experiments were executed locally through Ollama across Python standard-library programming tasks (`t01_stack` through `t08_calc`, plus two security/DevOps tasks `t09_safehash` and `t10_cmdrunner` in the risk-aware evaluation), with 3 independent runs per task and configuration. In total, **330 primary benchmark runs** were completed with **0 runtime errors** across four experimental suites:
 
-1. **7B Main Comparison and Ablations (`results.csv`)**: 5 configurations (`baseline`, `agents`, `agents_rt`, `no_heal`, `no_review`) evaluated using `qwen2.5-coder:7b` (`120` runs).
-2. **3B Model-Size Study (`results_3b.csv`)**: 3 configurations (`baseline`, `agents`, `agents_rt`) evaluated using `qwen2.5-coder:3b` (`72` runs).
-3. **7B DevOps Evaluation (`results_devops.csv`)**: 2 configurations (`baseline_devops`, `agents_devops`) evaluated using `qwen2.5-coder:7b` (`48` runs).
+1. **7B Main Comparison and Ablations (`results.csv`)**: 5 configurations (`baseline`, `agents`, `agents_rt`, `no_heal`, `no_review`) across 8 tasks using `qwen2.5-coder:7b` (`120` runs).
+2. **3B Model-Size Study (`results_3b.csv`)**: 3 configurations (`baseline`, `agents`, `agents_rt`) across 8 tasks using `qwen2.5-coder:3b` (`72` runs).
+3. **7B DevOps Evaluation (`results_devops.csv`)**: 2 configurations (`baseline_devops`, `agents_devops`) across 8 tasks using `qwen2.5-coder:7b` (`48` runs).
+4. **7B Risk-Aware & Local-CI Evaluation (`results_risk.csv`)**: 3 configurations (`baseline_devops`, `agents_devops`, `agents_risk`) across all 10 tasks (`t01..t10`) using `qwen2.5-coder:7b` (`90` runs).
 
 True functional correctness is measured exclusively by held-out reference test suites (`hidden_test.py`) that no agent observes during generation or self-healing. In addition to all-or-nothing held-out pass rate (with 95% Wilson score confidence intervals), we report own-test pass rate, **false confidence** (runs where agent-written tests passed but held-out tests failed), **false alarm** (runs where agent-written tests failed even though the implementation passed all held-out tests), mean self-healing rounds, total token consumption, machine execution time (excluding human-gate wait time), and two-sided Fisher's exact and paired McNemar tests against the single-prompt baseline.
 
@@ -60,6 +61,20 @@ Phase D extended the pipeline with automated Bandit static security scanning (up
 The validated DevOps pipeline achieved **100.0% (`24/24`) structural validity** across all three DevOps artifacts (`Dockerfile`, `.github/workflows/ci.yml`, and `requirements.txt`), outperforming the unvalidated single-prompt baseline at **87.5% (`21/24`)** overall (`21/24` Dockerfile, `22/24` workflow, `22/24` `requirements.txt`; Fisher *p* = `0.2340`, McNemar `+3/-0`, *p* = `0.2500`). Inspection of the run event logs provides direct evidence of the repair mechanism's value: out of the 24 `agents_devops` benchmark runs, **20/24** passed validation on the first attempt, while **4/24** failed initial validation (missing generated artifacts after the first CI/CD call); **4 out of 4 (`100%`)** were successfully repaired to valid on the second attempt.
 
 For security analysis, Bandit reported `0` Medium or High severity findings both before and after scanning across all standard-library task implementations (`0 → 0`). Live `docker build` checks were skipped during the benchmark because the host Docker daemon was inactive, so CI/CD validation reflects structural and YAML verification rather than live container builds or GitHub runner execution.
+
+### 5.4.1 Risk-Aware Adaptive Orchestration and Local CI Execution (10 Tasks)
+
+To evaluate fail-closed DevOps gating, quantitative risk scoring (`R ∈ [0, 1]`), automatic Git regression rollback, and live local execution of the generated CI `pytest` workflow across both the original 8 tasks and the 2 new security-oriented tasks (`t09_safehash`, `t10_cmdrunner`), we ran 90 additional runs at 7B (`results_risk.csv`, `n = 30` per mode).
+
+| Configuration | Hidden pass | 95% Wilson CI | Own-test pass | DevOps executed | DevOps & Local-CI valid (of exec) | Mean risk score | Blocked | Rollbacks | Bandit Med/High | Fisher *p* (CI valid vs B1) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| B1: single prompt + DevOps (`baseline_devops`) | 8/30 (26.7%) | [14.2, 44.4] | 16.7% | 30/30 | 5/30 (16.7%) | — | 0 | 0 | 1 → 1 | — |
+| Framework + DevOps (`agents_devops`) | 11/30 (36.7%) | [21.9, 54.5] | 23.3% | 7/30 | **7/7 (100.0%)** | 0.665 | 0 | 0 | 0 → 0 | **0.0001** |
+| Framework + Risk-Aware DevOps (`agents_risk`) | 11/30 (36.7%) | [21.9, 54.5] | 20.0% | 6/30 | **6/6 (100.0%)** | 0.645 | 24/30 | 3 | 0 → 0 | **0.0002** |
+
+Executing the generated workflow's `pytest` command locally (`ci_exec_ok`) exposed a major reliability gap masked by syntax-only checks: although `baseline_devops` produced valid YAML workflows in `30/30` runs and valid Dockerfiles in `29/30` runs, **only `5/30` (16.7%) passed actual local CI execution**. Under fail-closed gating, `agents_devops` and `agents_risk` blocked unverified implementations (`23/30` skipped and `24/30` blocked by risk, respectively), and **100% of verified runs that entered the DevOps stage (`7/7` and `6/6`) passed all structural checks and local CI execution** (Fisher *p* = `0.0001` and `0.0002` against `baseline_devops`).
+
+Furthermore, automatic Git regression rollback (`git_restore`) triggered in **3/30** `agents_risk` runs (`t01_stack` run 3, `t07_lru` run 2, and `t08_calc` run 1) when a repair edit reduced the passing test count; in both `t01_stack` and `t07_lru`, rollback preserved the passing implementation (`hidden_pass = True`). On the new security task `t10_cmdrunner`, Bandit flagged **1 Medium/High finding** in `baseline_devops` (run 2), while all verified multi-agent runs recorded `0` findings.
 
 ---
 

@@ -99,6 +99,7 @@ def summarize(rows: list[dict]) -> list[dict]:
             "tokens_m": tok_m, "tokens_s": tok_s, "time_m": t_m, "time_s": t_s,
             "errors": sum(r["errored"] for r in rs),
             "has_devops": bool(dev_rs),
+            "devops_exec_n": len(dev_rs),
             "devops_rate": (sum(r["devops_valid_ok"] for r in dev_rs) / len(dev_rs)) if dev_rs else 0.0,
             "dockerfile_rate": (sum(r["dockerfile_valid_ok"] for r in dev_rs) / len(dev_rs)) if dev_rs else 0.0,
             "workflow_rate": (sum(r["workflow_valid_ok"] for r in dev_rs) / len(dev_rs)) if dev_rs else 0.0,
@@ -143,10 +144,10 @@ def to_markdown(summary: list[dict], tasks, modes, table) -> str:
     dev = [s for s in summary if s.get("has_devops")]
     if dev:
         lines += ["", "## Table 3. DevOps & Security results\n",
-                  "| Configuration | Runs | DevOps valid % | Dockerfile valid % | Workflow valid % | Security findings (before -> after) |",
-                  "|---|---|---|---|---|---|"]
+                  "| Configuration | Runs | DevOps executed | DevOps valid % (of exec) | Dockerfile valid % | Workflow valid % | Security findings (before -> after) |",
+                  "|---|---|---|---|---|---|---|"]
         for s in dev:
-            lines.append(f"| {s['label']} | {s['n']} | {_pct(s['devops_rate'])} | "
+            lines.append(f"| {s['label']} | {s['n']} | {s['devops_exec_n']}/{s['n']} | {_pct(s['devops_rate'])} | "
                          f"{_pct(s['dockerfile_rate'])} | {_pct(s['workflow_rate'])} | "
                          f"{s['sec_before']} -> {s['sec_after']} |")
     risk_rows = [s for s in summary if s.get("has_risk")]
@@ -182,11 +183,11 @@ def to_latex(summary: list[dict], tasks, modes, table) -> str:
     dev = [s for s in summary if s.get("has_devops")]
     if dev:
         t3 = [r"\begin{table}[t]", r"\caption{DevOps artifact validity and Bandit security findings.}",
-              r"\label{tab:devops}", r"\centering\footnotesize", r"\begin{tabular}{lccccc}", r"\hline",
-              r"Configuration & Runs & DevOps (\%) & Dockerfile (\%) & Workflow (\%) & Findings (before $\rightarrow$ after) \\",
+              r"\label{tab:devops}", r"\centering\footnotesize", r"\begin{tabular}{lcccccc}", r"\hline",
+              r"Configuration & Runs & Executed & DevOps (\%) & Dockerfile (\%) & Workflow (\%) & Findings (before $\rightarrow$ after) \\",
               r"\hline"]
         for s in dev:
-            t3.append(f"{_tex(s['label'])} & {s['n']} & {_pct(s['devops_rate'])} & "
+            t3.append(f"{_tex(s['label'])} & {s['n']} & {s['devops_exec_n']}/{s['n']} & {_pct(s['devops_rate'])} & "
                       f"{_pct(s['dockerfile_rate'])} & {_pct(s['workflow_rate'])} & "
                       f"{s['sec_before']} $\\rightarrow$ {s['sec_after']} \\\\")
         t3 += [r"\hline", r"\end{tabular}", r"\end{table}", ""]

@@ -1,9 +1,10 @@
 # AgentOps — Consolidated Experimental Analysis (Phase F)
 
-This summary aggregates all completed benchmark datasets (240 primary runs across 3 CSVs, 0 errors):
+This summary aggregates all completed benchmark datasets (**330 primary runs** across 4 CSVs, 0 errors):
 1. **7B Main & Ablations** (`results.csv`, `qwen2.5-coder:7b`, 120 runs = 5 modes × 8 tasks × 3 runs)
 2. **3B Model-Size Study** (`results_3b.csv`, `qwen2.5-coder:3b`, 72 runs = 3 modes × 8 tasks × 3 runs)
-3. **7B DevOps Evaluation** (`results_devops.csv`, `qwen2.5-coder:7b`, 48 runs = 2 modes × 8 tasks × 3 runs)
+3. **7B DevOps Evaluation (8 tasks, ungated)** (`results_devops.csv`, `qwen2.5-coder:7b`, 48 runs = 2 modes × 8 tasks × 3 runs)
+4. **7B Risk-Aware & Local-CI Evaluation (10 tasks, gated)** (`results_risk.csv`, `qwen2.5-coder:7b`, 90 runs = 3 modes × 10 tasks × 3 runs, including security tasks `t09_safehash` and `t10_cmdrunner`)
 
 ---
 
@@ -63,3 +64,19 @@ From `report/diagnosis_7b.md` and `report_3b/diagnosis_3b.md`:
   - `t05_csvline`: missing `ValueError` on malformed quotes or trailing empty fields.
   - `t06_intervals`: mutating the caller's list in place (`sort()` instead of `sorted()`).
   - `t08_calc`: unary minus handling, malformed spacing (`1 2`), and decimal tokenization.
+
+---
+
+## 5. 10-Task Risk-Aware & Local-CI Evaluation (`results_risk.csv`, n = 30 per mode, `qwen2.5-coder:7b`)
+
+| Configuration | Hidden pass | 95% Wilson CI | Own-test pass | DevOps executed | DevOps & Local-CI valid (of exec) | Mean risk score | Blocked | Rollbacks | Bandit Med/High | Fisher *p* (CI valid vs B1) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| B1: single prompt + DevOps (`baseline_devops`) | 8/30 (26.7%) | [14.2, 44.4] | 16.7% | 30/30 | 5/30 (16.7%) | — | 0 | 0 | 1 → 1 | — |
+| Framework + DevOps (`agents_devops`) | 11/30 (36.7%) | [21.9, 54.5] | 23.3% | 7/30 | **7/7 (100.0%)** | 0.665 | 0 | 0 | 0 → 0 | **0.0001** |
+| Framework + Risk-Aware DevOps (`agents_risk`) | 11/30 (36.7%) | [21.9, 54.5] | 20.0% | 6/30 | **6/6 (100.0%)** | 0.645 | 24/30 | 3 | 0 → 0 | **0.0002** |
+
+**Key findings from the 90-run risk-aware & CI-execution study:**
+- **Local CI execution exposes single-prompt fragility (`p = 0.0001`)**: While `baseline_devops` produced valid YAML syntax in `30/30` runs and valid Dockerfiles in `29/30` runs, **only `5/30` (16.7%) actually passed local `pytest` CI execution (`ci_exec_ok`)**. By contrast, fail-closed gating prevented all `23/30` (`agents_devops`) and `24/30` (`agents_risk`) unverified runs from entering DevOps, and **100% of verified runs (`7/7` and `6/6`) passed both structural checks and local CI execution** (Fisher *p* = `0.0001` and `0.0002`).
+- **Regression rollback preserved working solutions**: In `agents_risk`, automatic Git rollback (`git_restore`) triggered in **3/30** runs (`t01_stack` run 3, `t07_lru` run 2, `t08_calc` run 1) when a Coder repair regressed passing tests; both `t01_stack` and `t07_lru` retained `hidden_pass = True` after rollback.
+- **Security task sensitivity**: Bandit detected **1 Medium/High finding** in `t10_cmdrunner` (`baseline_devops` run 2), whereas all verified `agents_devops` and `agents_risk` runs recorded `0` findings.
+
